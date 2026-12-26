@@ -193,8 +193,13 @@ class Engine:
     async def run(self):
         while True:
             self.wake.clear()
-            await self.tick()
-            self.heartbeat(self.config["interval"])
+            try:
+                await self.tick()
+                self.heartbeat(self.config["interval"])
+            except sqlite3.DatabaseError as error:
+                self.deadline = 0
+                self.first_bad.clear()
+                log.error("History unavailable: %s", error)
             try:
                 await asyncio.wait_for(self.wake.wait(), self.config["interval"])
             except TimeoutError:

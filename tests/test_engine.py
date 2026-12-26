@@ -161,6 +161,31 @@ class Repairs(EngineCase):
         self.assertEqual([call.args[1] for call in self.act.await_args_list], [self.fleet[0].id, self.fleet[2].id])
         self.assertEqual(self.rows("SELECT result FROM attempts"), [("failed",)])
 
+    async def test_full_history_pauses_worker_until_it_can_reserve(self):
+        db = self.engine.db
+        size = db.execute("PRAGMA page_size").fetchone()[0]
+        pages = db.execute("PRAGMA page_count").fetchone()[0]
+        with db:
+            db.execute("INSERT INTO attempts VALUES ('Prior',0,zeroblob(?),'trial')", (size - 60,))
+        db.execute(f"PRAGMA max_page_count={pages}")
+        worker = asyncio.create_task(self.engine.run())
+        try:
+            await asyncio.sleep(0)
+            self.act.assert_not_awaited()
+            self.assertEqual(self.rows("SELECT tries FROM faults"), [(0,)])
+            self.assertEqual(self.engine.deadline, 0)
+            db.execute(f"PRAGMA max_page_count={pages + 4}")
+            self.engine.wake.set()
+            async with asyncio.timeout(2):
+                while not self.act.await_count:
+                    await asyncio.sleep(.01)
+            self.act.assert_awaited_once()
+            self.assertEqual(self.rows("SELECT tries FROM faults"), [(1,)])
+        finally:
+            worker.cancel()
+            with self.assertRaises(asyncio.CancelledError):
+                await worker
+
     async def test_ambiguous_action_reserved_across_restart(self):
         self.act.side_effect = TimeoutError
         await self.engine.tick()

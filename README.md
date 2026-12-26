@@ -8,6 +8,7 @@ You get a message if the last attempt fails and another when the service recover
 
 ## Changes in 0.1.1
 
+- A failed history write stops the current check. The worker retries on the next poll.
 - Clock adjustments during a run leave retry waits and the hourly limit intact.
 - The health check allows for long polling intervals and tracks progress during repairs.
 - Stopped jobs and a single failure no longer pause all repairs.
