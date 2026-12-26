@@ -1,0 +1,35 @@
+services:
+  repairs:
+    build: .
+    restart: unless-stopped
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    environment:
+      HOOK_TOKEN: ${HOOK_TOKEN:?Set HOOK_TOKEN}
+    volumes:
+      - ./config.yml:/config.yml:ro
+      - history:/data
+    ports:
+      - "127.0.0.1:8282:8080"
+    networks: [engine, default]
+    depends_on: [proxy]
+
+  proxy:
+    image: haproxy:3.2-alpine
+    restart: unless-stopped
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    group_add: ["${SOCKET_GROUP:?Set SOCKET_GROUP}"]
+    networks: [engine]
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+      - ./proxy.cfg:/usr/local/etc/haproxy/haproxy.cfg:ro
+
+volumes:
+  history:
+
+networks:
+  engine:
+    internal: true

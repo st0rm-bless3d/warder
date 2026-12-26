@@ -1,0 +1,6 @@
+.local/
+.env
+__pycache__/
+*.db*
+config.yml
+.ruff_cache/
