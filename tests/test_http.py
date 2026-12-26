@@ -166,4 +166,5 @@ class Interface(unittest.IsolatedAsyncioTestCase):
         example = Path("README.md").read_text().split("\x60\x60\x60yaml\n")[1].split("\x60\x60\x60")[0]
         config = parse(dict(yaml.safe_load(example), token=self.token))
         self.assertTrue(config["trial"])
+        self.assertNotIn("notify", config.keys(), "The example must not send incidents to a sample URL")
         self.assertEqual(len(config["faults"]), 3)

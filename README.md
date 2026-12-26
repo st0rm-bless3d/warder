@@ -1,41 +1,15 @@
 # Warder
 
-Checks a fault again before it restarts a container or calls a repair.
-It follows the steps in one YAML file. A later healthy reading closes the fault.
-You get a message if the last attempt fails and another when the service recovers.
+Warder checks a fault again before it restarts a container or calls a repair.
+A healthy reading closes the fault. The [local page](http://127.0.0.1:8282/) shows open faults and the last 12 attempts.
 
 ![Open faults and recent repairs for sample services](docs/page.png)
 
-## Changes in 0.1.1
+## Start in trial mode
 
-- The app can initialize a new history volume as its non-root user.
-- A failed history write stops the current check. The worker retries on the next poll.
-- Clock adjustments during a run leave retry waits and the hourly limit intact.
-- The health check allows for long polling intervals and tracks progress during repairs.
-- Stopped jobs and a single failure no longer pause all repairs.
-- Polled containers must fail two checks before a repair.
-- The page uses UTC unless you set `TZ`.
-
-## Install
-
-Use a Linux Docker host with Engine 27.2 or newer and Docker Compose. Run these commands from the checkout. Compose builds the app and starts a socket proxy.
-
-1. Copy the example below into `config.yml`. Set the container names and addresses for your services. Leave `trial: true` for the first run.
-2. Set `HOOK_TOKEN` to a random secret of at least 24 printable ASCII characters without spaces. Keep it in your secret store and use the same value in your alert senders.
-3. Start the service.
-
-```sh
-export SOCKET_GROUP="$(stat -c %g /var/run/docker.sock)"
-docker compose up -d --build
-```
-
-Open [the page](http://127.0.0.1:8282/). Check the proposed repairs and protected names. To enable repairs set `trial: false` and run `docker compose restart repairs`. Keep one instance per history volume.
-
-For local times, export `TZ` with a zone name such as `Europe/Paris` before starting Compose. If `/health` returns 503, check that the worker can read the engine through the proxy. On hosts with user namespaces, use the socket group number as seen inside the proxy.
-
-## Three faults
-
-The index worker can exit while processing a job. The shop can return errors while both its containers still run. A queue can stop draining while its HTTP check stays green.
+On Linux, use Docker Engine 27.2 or newer, Docker Compose and OpenSSL.
+Extract the source archive into an empty folder. Beside `compose.yaml`, save this example as `config.yml`.
+Replace `index-worker` with a container name from `docker ps -a` in both places. Adjust or omit the other rules.
 
 ```yaml
 trial: true
@@ -44,20 +18,17 @@ never: [database, gateway, proxy, repairs]
 interval: 15
 waits: [30, 120, 600]
 hourly: 6
-notify: https://example.org/incidents
 faults:
   IndexStopped:
     check: {container: index-worker}
     steps:
       - restart: index-worker
-
   StoreUnavailable:
     match: {kuma: Store}
     check: {http: http://store:8000/ready}
     steps:
       - compose: shop/api
       - compose: shop/frontend
-
   QueueStuck:
     match:
       alertmanager: {alertname: QueueStuck, job: jobs}
@@ -68,52 +39,50 @@ faults:
       - post: http://jobs:8000/reload
 ```
 
-Give the app a route to the check and repair URLs. For other Compose projects, join the app to their network or use reachable addresses. Keep the proxy on the private engine network.
+Run these commands in the same folder. Keep the generated token in your secret store and reuse it for subsequent starts.
+For local times, export `TZ` with a zone such as `Europe/Paris` first. The default is UTC.
 
-### Checks
+```sh
+export HOOK_TOKEN="$(openssl rand -hex 32)"
+export SOCKET_GROUP="$(stat -c %g /var/run/docker.sock)"
+docker compose up -d --build
+```
 
-- Without `match`, the same container ID must fail two consecutive checks at least `interval` seconds apart. Exited, restarting, dead and unhealthy count as failures. A missing, paused or starting container resets the check.
-- A manual stop counts as a failure. Before maintenance, add the exact container name to `never` and restart the app to load the change.
-- A matching hook opens a fault for checking. A fresh reading can dismiss it before the first attempt. Open faults stay under observation across restarts, including after the last attempt.
-- HTTP checks use GET. A 2xx response is healthy. A refusal or another HTTP status is a fault. A timeout or a failed TLS check leaves the state unknown.
-- Use a Prometheus instant vector with one sample of value 1 per firing alert. An empty vector clears the fault. An error, warning or unexpected value suspends the decision.
+Check [health](http://127.0.0.1:8282/health) and review the proposed steps on [the page](http://127.0.0.1:8282/). Trial mode records plans without running them or sending messages.
+To enable repairs, set `trial: false`. Apply config changes with `docker compose up -d --no-deps --force-recreate repairs` in the same shell. Run one instance per history volume.
 
-### Send alerts
+## When repairs run
 
-POST JSON to `/hook` with `Authorization: Bearer <secret>`. Use HTTPS across hosts. The listener accepts up to 128 KiB. A 202 means the body was accepted for matching.
+- Without `match`, the same container ID must fail two consecutive checks at least `interval` seconds apart. Exited, dead, restarting and unhealthy count as failures. A missing, paused or starting container breaks the sequence.
+- **A manual stop counts as a failure.** Warder will restart the watched worker in this example. Before maintenance, add its exact name to `never` and apply the change, or stop `repairs`.
+- Docker must answer before each step. Repairs pause when at least two containers are unhealthy or restarting and together account for at least half of all running and restarting containers.
+- Each `waits` entry allows one attempt and gives the seconds before retry or escalation. One ordered list uses one of the `hourly` slots shared by all faults over the past hour. SQLite reserves it before the first step.
+- The first failed step ends the attempt. An interrupted plan can run again from the beginning after its wait. Use steps that tolerate retries. A healthy check can close a fault even during a wait or after the final attempt.
 
-| Sender | Settings | Rule |
-|---|---|---|
-| Alertmanager | Webhook receiver with `http_config.authorization.credentials_file` | `match: {alertmanager: {alertname: QueueStuck, job: jobs}}` compares every listed label on one firing alert. |
-| Uptime Kuma | Webhook, default JSON and the Authorization header in Additional Headers | `match: {kuma: Store}` matches the monitor name and heartbeat status 0. |
-| Gatus | Custom alert, method POST, Authorization and JSON content type headers, body `{"endpoint":"[ENDPOINT_NAME]","status":"[ALERT_TRIGGERED_OR_RESOLVED]"}` | `match: {gatus: Store}` matches the endpoint name and `TRIGGERED`. |
+## Send alerts
 
-Recovery comes from the check. Repeated alerts share the open fault and its retry clock.
+POST JSON to `/hook` with `Authorization: Bearer <secret>` using the same `HOOK_TOKEN`. Keep the body below 128 KiB.
+Compose publishes to loopback. Forward only `/hook` over HTTPS for remote senders. A 202 means the body was accepted for matching.
+A match triggers a fresh check. Repeated alerts share the open fault and its retry clock.
 
-### Steps
+- **Alertmanager** uses a webhook receiver with `http_config.authorization.credentials_file`. All configured labels must match one firing alert.
+- **Uptime Kuma** uses the default webhook JSON and Authorization in Additional Headers. Match the monitor name and heartbeat status 0.
+- **Gatus** uses a custom POST with Authorization, JSON content type and body `{"endpoint":"[ENDPOINT_NAME]","status":"[ALERT_TRIGGERED_OR_RESOLVED]"}`. Use `match: {gatus: Store}` for the Store endpoint.
 
-| Step | Action |
-|---|---|
-| `restart: index-worker` | Restart the container by its full Docker ID. |
-| `compose: shop/api` | Restart all replicas with that Compose project and service, in container name order. Use several steps for service order. |
-| `post: https://example.org/reload` | Send an empty POST to the configured URL. |
-| `command: refresh` | Run the argument list named `refresh` inside the app container. |
+Make check and repair URLs reachable from `repairs`. HTTP GET treats 2xx as healthy and refusal or another status as faulty. A timeout or TLS error leaves the fault undecided.
+For Prometheus, use an instant vector of firing alerts with value 1. An empty vector clears the fault. Errors, warnings and unexpected values suspend the decision.
 
-For a command, add a top-level entry such as `commands: {refresh: [/usr/bin/python3, /jobs/refresh.py]}` and mount your script read-only at that path. A command gets a clean environment, a 30 second timeout and no shell. An error stops the current list. Use operations that tolerate a retry after an interrupted attempt.
+## Repair steps and history
 
-Set `notify` to a webhook accepting a JSON object with a `message` string. Each unresolved fault queues the names of the steps tried. Recovery queues one follow-up. Failed deliveries retry in order. A lost acknowledgement can cause a duplicate. Omit `notify` for local history alone.
+- `restart` resolves an exact name to a full Docker ID. `compose` restarts every replica of `project/service` in container name order. `post` sends an empty POST. HTTP redirects are disabled.
+- For `command: refresh`, add `commands: {refresh: [/usr/bin/python3, /jobs/refresh.py]}` at the top level and mount the script read-only. Commands run inside the app without a shell and time out after 30 seconds.
+- `never` blocks the whole plan on an exact container, Compose service, command name or lowercase POST hostname. Check what your own commands and HTTP handlers can change.
+- Set `notify` to your webhook URL to receive a JSON `message` after the last failed attempt and on recovery. Delivery retries in order and may repeat a message.
+- Keep secrets out of fault and step names. The page and [metrics](http://127.0.0.1:8282/metrics) are read-only. If health returns 503, check the Docker connection and history storage.
+- Keep the [socket proxy](proxy.cfg) private. It can list container metadata and restart any container by ID. With user namespaces, use the socket group number seen inside the proxy.
 
-## Protections
+## Changes in 0.1.1
 
-- Trial mode is the default. It records what would run and sends no messages.
-- `never` protects exact container names, Compose service names, command names and POST hostnames. One protected or missing target blocks the whole plan. Use lowercase hostnames. Check which services your own commands and HTTP handlers can change.
-- Only configured values select commands, arguments, targets and URLs. Alert labels are compared literally. HTTP redirects are disabled.
-- One worker runs plans in order. Every attempt reserves a slot in SQLite before it begins. `hourly` limits attempts across all faults over the previous 60 minutes. A complete ordered list costs one slot.
-- Each value in `waits` permits one attempt and sets the seconds to wait before trying again or asking for help. Checks can confirm recovery during the wait.
-- Docker must answer before each step. Repairs pause when at least two containers are unhealthy or restarting and they account for at least half of all running and restarting containers.
-- The page, [health check](http://127.0.0.1:8282/health) and [metrics](http://127.0.0.1:8282/metrics) are read-only. The page shows public fault names and step names. Keep secrets in private settings and URLs. Compose publishes to loopback. Change the host binding or forward only `/hook` through a TLS proxy to accept remote alerts.
-- The app runs without root privileges on a read-only filesystem. Only the proxy mounts the socket. Keep its port private. [The policy](proxy.cfg) permits Docker API 1.47 inventory and restart by full ID. Inventory includes labels and other container metadata. A client with direct access to the proxy can restart any container.
-
-## Tests
-
-With Python 3.13, install `requirements.txt` and run `python -m unittest discover -s tests`. The [workflow](.github/workflows/build.yml) also stops a disposable container and verifies recovery through the proxy. It starts the read-only image on both amd64 and arm64. Version tags publish both builds together.
+The non-root worker can initialize a fresh history volume.
+Polled faults need a second reading. Stopped jobs and a single failure no longer pause repairs. The page defaults to UTC.
+The health check allows for long intervals. Retry waits and hourly limits tolerate clock changes during a run. The worker retries after a failed history write.
