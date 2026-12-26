@@ -83,6 +83,6 @@ For Prometheus, use an instant vector of firing alerts with value 1. An empty ve
 
 ## Changes in 0.1.1
 
-The non-root worker can initialize a fresh history volume.
+The non-root worker can initialize a fresh history volume. Switching to live mode rechecks trial plans and updates their status.
 Polled faults need a second reading. Stopped jobs and a single failure no longer pause repairs. The page defaults to UTC.
 The health check allows for long intervals. Retry waits and hourly limits tolerate clock changes during a run. The worker retries after a failed history write.

@@ -29,6 +29,8 @@ class Engine:
             CREATE TABLE IF NOT EXISTS notices(message TEXT);
         """)
         with self.db:
+            if not config["trial"]:
+                self.db.execute("UPDATE faults SET status='checking' WHERE status='would run'")
             for row in self.db.execute("SELECT name FROM faults").fetchall():
                 if row["name"] not in config["faults"]:
                     self.db.execute("DELETE FROM faults WHERE name=?", (row["name"],))

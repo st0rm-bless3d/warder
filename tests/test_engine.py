@@ -63,6 +63,15 @@ class Polling(EngineCase):
             await self.engine.tick()
         self.act.assert_awaited_once_with("restart", self.fleet[0].id)
 
+    async def test_live_recheck_replaces_trial_status(self):
+        self.engine.trigger("Search")
+        self.engine.status("Search", "would run")
+        self.engine.db.close()
+        self.start()
+        await self.engine.tick()
+        self.assertEqual(self.rows("SELECT status FROM faults"), [("checking",)])
+        self.act.assert_not_awaited()
+
     async def test_unknown_is_neither_fault_nor_recovery(self):
         self.fleet[0].bad = None
         await self.engine.tick()
