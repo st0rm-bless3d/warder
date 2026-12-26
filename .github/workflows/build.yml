@@ -58,7 +58,8 @@ jobs:
           SOCKET_GROUP="$(stat -c %g /var/run/docker.sock)"
           export HOOK_TOKEN SOCKET_GROUP
           awk '/^```yaml/ { printing=1; next } /^```/ { printing=0 } printing' README.md > config.yml
-          docker compose up --build -d
+          docker compose run --build --rm --no-deps repairs -c 'from tempfile import TemporaryFile; TemporaryFile(dir="/data").close()'
+          docker compose up -d
           curl -fsS --retry-connrefused --retry 6 --retry-all-errors http://127.0.0.1:8282/health
           docker tag "$(docker compose images -q repairs)" local:test
       - if: startsWith(github.ref, 'refs/tags/v')
