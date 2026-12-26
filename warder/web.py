@@ -30,7 +30,7 @@ def page(engine):
             body += f"<tr>{cells}</tr>"
         return f"<h2>{title}</h2><table><thead><tr>{header}</tr></thead><tbody>{body}</tbody></table>"
 
-    zone = ZoneInfo(os.getenv("TZ", "America/New_York"))
+    zone = ZoneInfo(os.getenv("TZ") or "UTC")
 
     def stamp(seconds):
         return datetime.fromtimestamp(seconds, zone).strftime("%b %d, %H:%M %Z")

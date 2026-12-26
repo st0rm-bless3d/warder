@@ -10,6 +10,7 @@ You get a message if the last attempt fails and another when the service recover
 
 - Stopped jobs and a single failure no longer pause all repairs.
 - Polled containers must fail two checks before a repair.
+- The page uses UTC unless you set `TZ`.
 
 ## Install
 
@@ -26,7 +27,7 @@ docker compose up -d --build
 
 Open [the page](http://127.0.0.1:8282/). Check the proposed repairs and protected names. To enable repairs set `trial: false` and run `docker compose restart repairs`. Keep one instance per history volume.
 
-The page uses Eastern time by default. Set `TZ` on the app to use another time zone. If `/health` returns 503, check that the worker can read the engine through the proxy. On hosts with user namespaces, use the socket group number as seen inside the proxy.
+For local times, export `TZ` with a zone name such as `Europe/Paris` before starting Compose. If `/health` returns 503, check that the worker can read the engine through the proxy. On hosts with user namespaces, use the socket group number as seen inside the proxy.
 
 ## Three faults
 

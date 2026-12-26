@@ -11,8 +11,9 @@ from aiohttp import ClientSession, web
 from aiohttp.test_utils import TestClient, TestServer
 
 from warder.config import load, parse
+from warder.engine import Engine
 from warder.sources import PROJECT, SERVICE, Sources, matches
-from warder.web import app
+from warder.web import app, page
 
 
 class Interface(unittest.IsolatedAsyncioTestCase):
@@ -53,6 +54,15 @@ class Interface(unittest.IsolatedAsyncioTestCase):
 
     async def client(self):
         return await self.enterAsyncContext(TestClient(TestServer(app(self.config, ":memory:"))))
+
+    def test_page_uses_utc_unless_configured(self):
+        engine = Engine(self.config, ":memory:", None)
+        self.addCleanup(engine.db.close)
+        engine.db.execute("INSERT INTO faults(name,since) VALUES ('Search',0)")
+        with patch.dict("os.environ", clear=True) as env:
+            self.assertIn("Jan 01, 00:00 UTC", page(engine))
+            env["TZ"] = "Asia/Tokyo"
+            self.assertIn("Jan 01, 09:00 JST", page(engine))
 
     async def test_authentication_and_fresh_check(self):
         client = await self.client()
