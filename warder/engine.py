@@ -15,6 +15,7 @@ class Engine:
         self.source = Sources(config, session)
         self.lock = asyncio.Lock()
         self.wake = asyncio.Event()
+        self.epoch = time.time() - time.monotonic()
         self.deadline = 0
         self.first_bad = {}
         self.db = sqlite3.connect(path)
@@ -32,10 +33,14 @@ class Engine:
                 if row["name"] not in config["faults"]:
                     self.db.execute("DELETE FROM faults WHERE name=?", (row["name"],))
 
+    def now(self):
+        # Keep timestamps comparable across restarts and waits steady within a run.
+        return self.epoch + time.monotonic()
+
     def trigger(self, name, *, wake=True):
         with self.db:
             inserted = self.db.execute("INSERT OR IGNORE INTO faults(name,since) VALUES (?,?)",
-                                       (name, int(time.time())))
+                                       (name, self.now()))
         if wake and inserted.rowcount:
             self.wake.set()
 
@@ -117,7 +122,7 @@ class Engine:
                 return
             if time.monotonic() < ready:
                 return
-        tries, now = row["tries"], int(time.time())
+        tries, now = row["tries"], self.now()
         if row["alerted"]:
             self.status(name, "needs help")
             return
@@ -155,7 +160,7 @@ class Engine:
             return
 
         with self.db:
-            now = int(time.time())
+            now = self.now()
             used = self.db.execute(
                 "SELECT count(*) FROM attempts WHERE stamp>? AND result!='trial'", (now - 3600,)
             ).fetchone()[0]

@@ -184,15 +184,30 @@ class Repairs(EngineCase):
         self.assertEqual(self.rows("SELECT status FROM faults WHERE name='Second'"), [("hourly limit",)])
         self.act.assert_awaited_once()
 
+    async def test_clock_adjustment_does_not_release_or_extend_a_slot(self):
+        self.config["hourly"] = 1
+        with patch("warder.engine.time", wraps=time) as clock:
+            start = time.monotonic()
+            clock.monotonic.return_value = start
+            await self.engine.tick()
+            clock.time.return_value = time.time() + 7200
+            clock.monotonic.return_value = start + 1
+            await self.engine.tick()
+            self.act.assert_awaited_once()
+            clock.time.return_value = time.time() - 7200
+            clock.monotonic.return_value = start + 3601
+            await self.engine.tick()
+            self.assertEqual(self.act.await_count, 2)
+
     async def test_backoff_one_escalation_and_one_recovery(self):
-        now = int(time.time())
-        with patch("time.time", return_value=now) as clock:
+        now = time.monotonic()
+        with patch("warder.engine.time", wraps=time) as clock:
             for delta in [0, 9, 10, 39]:
-                clock.return_value = now + delta
+                clock.monotonic.return_value = now + delta
                 await self.engine.tick()
             self.assertEqual(self.act.await_count, 2)
             self.notify.assert_not_awaited()
-            clock.return_value = now + 40
+            clock.monotonic.return_value = now + 40
             await self.engine.tick()
             self.engine.trigger("Search")
             await self.engine.tick()
