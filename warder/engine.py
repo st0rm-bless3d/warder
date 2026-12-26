@@ -16,6 +16,7 @@ class Engine:
         self.lock = asyncio.Lock()
         self.wake = asyncio.Event()
         self.deadline = 0
+        self.first_bad = {}
         self.db = sqlite3.connect(path)
         self.db.row_factory = sqlite3.Row
         self.db.executescript("""
@@ -83,6 +84,7 @@ class Engine:
                 try:
                     await self.visit(name, rule, row)
                 except UNAVAILABLE:
+                    self.first_bad.pop(name, None)
                     self.status(name, "source unavailable")
                     log.warning("%s could not verify", name)
             self.deadline = time.monotonic() + 180
@@ -92,6 +94,8 @@ class Engine:
         check = rule["check"]
         fleet = await self.source.inventory() if "container" in check else []
         bad = await self.source.check(check, fleet)
+        if not bad:
+            self.first_bad.pop(name, None)
         if bad is None:
             self.status(name, "unknown")
             return
@@ -102,6 +106,14 @@ class Engine:
         if row is None:
             self.trigger(name, wake=False)
             row = self.db.execute("SELECT * FROM faults WHERE name=?", (name,)).fetchone()
+        if "match" not in rule:
+            current = next(c.id for c in fleet if c.name == check["container"])
+            previous, ready = self.first_bad.get(name, (None, 0))
+            if current != previous:
+                self.first_bad[name] = current, time.monotonic() + self.config["interval"]
+                return
+            if time.monotonic() < ready:
+                return
         tries, now = row["tries"], int(time.time())
         if row["alerted"]:
             self.status(name, "needs help")

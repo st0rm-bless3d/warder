@@ -15,7 +15,7 @@ def box(index, name, bad=False, service="/"):
     return Container(f"{index:064x}", name, service, "exited" if bad else "running", bad)
 
 
-class Repairs(unittest.IsolatedAsyncioTestCase):
+class EngineCase(unittest.IsolatedAsyncioTestCase):
     def setUp(self):
         self.config = parse({
             "token": secrets.token_hex(20),
@@ -45,6 +45,36 @@ class Repairs(unittest.IsolatedAsyncioTestCase):
 
     def rows(self, query):
         return [tuple(row) for row in self.engine.db.execute(query)]
+
+
+class Polling(EngineCase):
+    async def test_same_container_must_stay_bad_for_an_interval(self):
+        self.config["interval"] = 10
+        with patch("warder.engine.time", wraps=time) as clock:
+            for second in (0, 9, 10, 20, 30, 40, 50, 60, 69):
+                clock.monotonic.return_value = second
+                self.engine.source.inventory.side_effect = OSError if second == 40 else None
+                self.fleet[0].bad = {10: None, 30: False}.get(second, True)
+                if second == 60:
+                    self.fleet[0] = box(4, "index", True)
+                await self.engine.tick()
+                self.act.assert_not_awaited()
+            clock.monotonic.return_value = 70
+            await self.engine.tick()
+        self.act.assert_awaited_once_with("restart", self.fleet[0].id)
+
+    async def test_unknown_is_neither_fault_nor_recovery(self):
+        self.fleet[0].bad = None
+        await self.engine.tick()
+        self.assertEqual(self.rows("SELECT name FROM faults"), [])
+        self.act.assert_not_awaited()
+
+
+class Repairs(EngineCase):
+    def setUp(self):
+        super().setUp()
+        self.config["faults"]["Search"]["match"] = {"gatus": "index"}
+        self.engine.trigger("Search")
 
     async def test_trial_by_default(self):
         raw = self.config.copy()
@@ -149,6 +179,7 @@ class Repairs(unittest.IsolatedAsyncioTestCase):
     async def test_rolling_global_budget(self):
         self.config["hourly"] = 1
         self.config["faults"]["Second"] = self.config["faults"]["Search"]
+        self.engine.trigger("Second")
         await self.engine.tick()
         self.assertEqual(self.rows("SELECT status FROM faults WHERE name='Second'"), [("hourly limit",)])
         self.act.assert_awaited_once()
@@ -205,10 +236,4 @@ class Repairs(unittest.IsolatedAsyncioTestCase):
     async def test_only_named_container_and_fixed_id(self):
         self.steps[:] = [{"restart": "ind"}]
         await self.engine.tick()
-        self.act.assert_not_awaited()
-
-    async def test_unknown_is_neither_fault_nor_recovery(self):
-        self.fleet[0].bad = None
-        await self.engine.tick()
-        self.assertEqual(self.rows("SELECT name FROM faults"), [])
         self.act.assert_not_awaited()

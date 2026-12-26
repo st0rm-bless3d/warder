@@ -9,6 +9,7 @@ You get a message if the last attempt fails and another when the service recover
 ## Changes in 0.1.1
 
 - Stopped jobs and a single failure no longer pause all repairs.
+- Polled containers must fail two checks before a repair.
 
 ## Install
 
@@ -66,7 +67,8 @@ Give the app a route to the check and repair URLs. For other Compose projects, j
 
 ### Checks
 
-- A rule without `match` polls Docker every `interval` seconds. Use an exact container name. Exited, restarting, dead and unhealthy containers count as faulty. Paused, missing and starting containers wait for a clear reading.
+- Without `match`, the same container ID must fail two consecutive checks at least `interval` seconds apart. Exited, restarting, dead and unhealthy count as failures. A missing, paused or starting container resets the check.
+- A manual stop counts as a failure. Before maintenance, add the exact container name to `never` and restart the app to load the change.
 - A matching hook opens a fault for checking. A fresh reading can dismiss it before the first attempt. Open faults stay under observation across restarts, including after the last attempt.
 - HTTP checks use GET. A 2xx response is healthy. A refusal or another HTTP status is a fault. A timeout or a failed TLS check leaves the state unknown.
 - Use a Prometheus instant vector with one sample of value 1 per firing alert. An empty vector clears the fault. An error, warning or unexpected value suspends the decision.

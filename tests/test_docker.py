@@ -22,6 +22,7 @@ class DockerDrill(unittest.IsolatedAsyncioTestCase):
         config = parse({
             "token": secrets.token_hex(24),
             "docker": url,
+            "interval": 1,
             "trial": False,
             "faults": {
                 "Sample": {
@@ -46,6 +47,7 @@ class DockerDrill(unittest.IsolatedAsyncioTestCase):
             engine = Engine(config, database, session)
             self.addCleanup(engine.db.close)
             await engine.tick()
+            self.assertEqual(await state(), "exited")
             deadline = time.monotonic() + 10
             while time.monotonic() < deadline:
                 await asyncio.sleep(0.5)
