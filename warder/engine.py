@@ -62,10 +62,14 @@ class Engine:
         if "notify" in self.config and not self.config["trial"]:
             self.db.execute("INSERT INTO notices VALUES (?)", (message,))
 
+    def heartbeat(self, delay=0):
+        self.deadline = time.monotonic() + delay + 180
+
     async def deliver(self):
         if self.config["trial"] or "notify" not in self.config:
             return
         for row in self.db.execute("SELECT rowid,message FROM notices ORDER BY rowid LIMIT 8").fetchall():
+            self.heartbeat()
             try:
                 if not await self.source.notify(row["message"]):
                     return
@@ -77,7 +81,7 @@ class Engine:
     async def tick(self):
         async with self.lock:
             for name, rule in self.config["faults"].items():
-                self.deadline = time.monotonic() + 180
+                self.heartbeat()
                 row = self.db.execute("SELECT * FROM faults WHERE name=?", (name,)).fetchone()
                 if row is None and "match" in rule:
                     continue
@@ -87,7 +91,6 @@ class Engine:
                     self.first_bad.pop(name, None)
                     self.status(name, "source unavailable")
                     log.warning("%s could not verify", name)
-            self.deadline = time.monotonic() + 180
             await self.deliver()
 
     async def visit(self, name, rule, row):
@@ -165,6 +168,7 @@ class Engine:
             self.db.execute("INSERT INTO attempts VALUES (?,?,?,'checking')", (name, now, steps))
         log.info("%s attempt %d: %s", name, tries + 1, steps)
         for position, (verb, value) in enumerate(plan):
+            self.heartbeat()
             if position:
                 fleet = await self.source.inventory()
                 if self.paused(fleet) or self.source.plan(rule["steps"], fleet) != plan:
@@ -185,6 +189,7 @@ class Engine:
         while True:
             self.wake.clear()
             await self.tick()
+            self.heartbeat(self.config["interval"])
             try:
                 await asyncio.wait_for(self.wake.wait(), self.config["interval"])
             except TimeoutError:

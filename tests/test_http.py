@@ -1,6 +1,7 @@
 import asyncio
 import secrets
 import sys
+import time
 import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -63,6 +64,15 @@ class Interface(unittest.IsolatedAsyncioTestCase):
             self.assertIn("Jan 01, 00:00 UTC", page(engine))
             env["TZ"] = "Asia/Tokyo"
             self.assertIn("Jan 01, 09:00 JST", page(engine))
+
+    async def test_worker_is_healthy_during_long_poll_interval(self):
+        self.config["interval"] = 600
+        client = await self.client()
+        with patch("warder.web.time") as clock:
+            clock.monotonic.return_value = time.monotonic() + 599
+            self.assertEqual((await client.get("/health")).status, 200)
+            clock.monotonic.return_value += 200
+            self.assertEqual((await client.get("/health")).status, 503)
 
     async def test_authentication_and_fresh_check(self):
         client = await self.client()
