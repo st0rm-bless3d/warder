@@ -165,7 +165,9 @@ class Engine:
 
     @staticmethod
     def paused(fleet):
-        return sum(c.bad is not False for c in fleet) * 2 >= len(fleet)
+        active = [c for c in fleet if c.state in ("running", "restarting")]
+        failing = sum(c.bad is True for c in active)
+        return failing >= 2 and failing * 2 >= len(active)
 
     async def run(self):
         while True:

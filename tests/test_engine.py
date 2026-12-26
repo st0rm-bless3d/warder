@@ -96,10 +96,18 @@ class Repairs(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.rows("SELECT status FROM faults"), [("unknown",)])
         self.act.assert_not_awaited()
 
-    async def test_half_down_stops_repairs(self):
-        self.fleet.pop()
-        await self.engine.tick()
-        self.act.assert_not_awaited()
+    def test_pause_counts_current_failures_only(self):
+        sick = Container.read({"Id": "a" * 64, "Names": ["/api"], "State": "running",
+                               "Status": "Up (unhealthy)"})
+        looping = Container.read({"Id": "b" * 64, "Names": ["/db"], "State": "restarting",
+                                  "Status": "Restarting"})
+        _, web, worker = self.fleet
+        self.assertFalse(Engine.paused([self.fleet[0], web]))
+        self.assertFalse(Engine.paused([sick, web]))
+        jobs = [box(i, f"job-{i}", True) for i in range(5, 15)]
+        self.assertFalse(Engine.paused([*jobs, web, worker]))
+        self.assertTrue(Engine.paused([*jobs, sick, looping, web, worker]))
+        self.assertFalse(Engine.paused([sick, looping, web, worker, box(4, "other")]))
 
     async def test_engine_unavailable_blocks_http_and_commands(self):
         self.engine.source.inventory.side_effect = OSError

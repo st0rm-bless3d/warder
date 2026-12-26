@@ -6,10 +6,9 @@ You get a message if the last attempt fails and another when the service recover
 
 ![Open faults and recent repairs for sample services](docs/page.png)
 
-## Changes in 0.1.0
+## Changes in 0.1.1
 
-- First release. Docker health checks and webhooks from Alertmanager, Uptime Kuma and Gatus.
-- Fixed repair steps, a trial mode and a repair history that survives restarts.
+- Stopped jobs and a single failure no longer pause all repairs.
 
 ## Install
 
@@ -104,7 +103,7 @@ Set `notify` to a webhook accepting a JSON object with a `message` string. Each 
 - Only configured values select commands, arguments, targets and URLs. Alert labels are compared literally. HTTP redirects are disabled.
 - One worker runs plans in order. Every attempt reserves a slot in SQLite before it begins. `hourly` limits attempts across all faults over the previous 60 minutes. A complete ordered list costs one slot.
 - Each value in `waits` permits one attempt and sets the seconds to wait before trying again or asking for help. Checks can confirm recovery during the wait.
-- Docker must answer before each step. Repairs pause if at least half the containers are down or have uncertain health. The count includes stopped containers.
+- Docker must answer before each step. Repairs pause when at least two containers are unhealthy or restarting and they account for at least half of all running and restarting containers.
 - The page, [health check](http://127.0.0.1:8282/health) and [metrics](http://127.0.0.1:8282/metrics) are read-only. The page shows public fault names and step names. Keep secrets in private settings and URLs. Compose publishes to loopback. Change the host binding or forward only `/hook` through a TLS proxy to accept remote alerts.
 - The app runs without root privileges on a read-only filesystem. Only the proxy mounts the socket. Keep its port private. [The policy](proxy.cfg) permits Docker API 1.47 inventory and restart by full ID. Inventory includes labels and other container metadata. A client with direct access to the proxy can restart any container.
 
