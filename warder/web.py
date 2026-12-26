@@ -18,16 +18,50 @@ from .engine import Engine
 from .sources import UNAVAILABLE, matches
 
 
+TONES = {"fixed": "good", "needs help": "bad", "unresolved": "bad", "failed": "bad", "source unavailable": "bad",
+         "protected or missing": "bad"}
+
+STYLE = """
+:root{color-scheme:light dark;--back:#f5f6f4;--card:#fff;--text:#1c2526;--soft:#5b6a6b;--line:#dfe5e2;
+--good:#1d7a4f;--bad:#b3372b;--busy:#8a6414}
+@media(prefers-color-scheme:dark){:root{--back:#141918;--card:#1c2322;--text:#e8edeb;--soft:#9aa9a6;--line:#2d3735;
+--good:#6fcf97;--bad:#f08a7e;--busy:#e0b45c}}
+*{box-sizing:border-box}
+body{font:1rem/1.5 system-ui,sans-serif;background:var(--back);color:var(--text);margin:0 auto;padding:1.5rem 1rem;max-width:62rem}
+header{display:flex;align-items:center;justify-content:space-between}
+h1{margin:0;font-size:1.6rem}
+h2{font-size:1.1rem;margin:2rem 0 .6rem}
+header strong{font-size:.9rem;border:1px solid var(--line);border-radius:2rem;padding:.25rem .8rem;color:var(--soft)}
+table,p{width:100%;margin:0;background:var(--card);border:1px solid var(--line);border-radius:.75rem;border-spacing:0;text-align:left}
+p{padding:1rem;color:var(--soft)}
+th,td{padding:.7rem 1rem;overflow-wrap:anywhere}
+th{font-size:.85rem;font-weight:500;color:var(--soft)}
+td{border-top:1px solid var(--line)}
+td:first-child{font-weight:600;min-width:11rem}
+td:last-child{font-variant-numeric:tabular-nums;white-space:nowrap;color:var(--soft)}
+.good{color:var(--good)}.bad{color:var(--bad)}.busy{color:var(--busy)}
+.good,.bad,.busy{white-space:nowrap}
+@media(max-width:40rem){
+thead{position:absolute;clip-path:inset(50%);width:1px;overflow:hidden}
+table,tbody,tr,td{display:block}
+tr{padding:.6rem 0}
+tr+tr{border-top:1px solid var(--line)}
+td{display:grid;grid-template-columns:5rem 1fr;border:none;padding:.15rem 1rem}
+td:before{content:attr(data-label);font-weight:400;color:var(--soft)}
+}
+"""
+
+
 def page(engine):
+    def cell(key, value):
+        tone = f' class="{TONES.get(value, "busy")}"' if key in ("State", "Result") else ""
+        return f'<td data-label="{key}"{tone}>{escape(str(value))}</td>'
+
     def table(title, columns, rows, empty):
         if not rows:
             return f"<h2>{title}</h2><p>{empty}</p>"
         header = "".join(f"<th>{key}</th>" for key in columns)
-        body = ""
-        for row in rows:
-            cells = "".join(f'<td data-label="{key}">{escape(str(v))}</td>'
-                            for key, v in zip(columns, row))
-            body += f"<tr>{cells}</tr>"
+        body = "".join("<tr>" + "".join(map(cell, columns, row)) + "</tr>" for row in rows)
         return f"<h2>{title}</h2><table><thead><tr>{header}</tr></thead><tbody>{body}</tbody></table>"
 
     zone = ZoneInfo(os.getenv("TZ") or "UTC")
@@ -42,29 +76,10 @@ def page(engine):
     mode = "Trial mode" if engine.config["trial"] else "Live repairs"
     return f"""<!doctype html>
 <html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width">
-<title>{NAME}</title>
-<style>
-*{{box-sizing:border-box}}
-body{{font:1rem/1.6 system-ui,sans-serif;background:#f7f7f2;color:#192d32;margin:4% auto;padding:0 5%;max-width:66rem}}
-header{{display:flex;align-items:center;justify-content:space-between;border-bottom:3px solid #174843}}
-h1{{margin:.4rem 0;font:700 2.3rem Georgia,serif}}
-h2{{font-size:1.3rem;margin:2rem 0 .6rem}}
-strong{{color:#115e50}}
-table{{border-collapse:collapse;text-align:left;width:100%;background:white}}
-th,td,p{{padding:.75rem;border-bottom:1px solid #cedbd8;overflow-wrap:anywhere}}
-th,p{{color:#435a5e;background:#e7eeea}}
-td:first-child{{font-weight:600}}
-td:last-child{{font-variant-numeric:tabular-nums;white-space:nowrap}}
-@media(max-width:40rem){{
-thead{{position:absolute;clip-path:inset(50%);width:1px;overflow:hidden}}
-table,tbody,tr,td{{display:block}}
-tr{{border-bottom:2px solid #64817b;padding:.5rem 0}}
-td{{display:grid;grid-template-columns:6rem 1fr;border:none;padding:.2rem .6rem}}
-td:before{{content:attr(data-label);font-weight:400;color:#435a5e}}
-}}
-</style><header><h1>{NAME}</h1><strong>{mode}</strong></header><main>
-{table("Open faults", ["Fault","State","Tries","Since"], faults, "No open faults.")}
-{table("Latest repairs", ["Fault","Steps","Result","Time"], repairs, "No attempts yet.")}
+<title>{NAME.title()}</title><style>{STYLE}</style>
+<header><h1>{NAME.title()}</h1><strong>{mode}</strong></header><main>
+{table("Open faults", ["Fault", "State", "Tries", "Since"], faults, "Nothing is broken.")}
+{table("Latest repairs", ["Fault", "Steps", "Result", "Time"], repairs, "Nothing repaired yet.")}
 </main></html>"""
 
 
@@ -108,7 +123,7 @@ def app(config, database):
 
     async def hook(request):
         expected = ("Bearer " + config["token"]).encode()
-        if not hmac.compare_digest(request.headers.get("Authorization", "").encode(), expected):
+        if not hmac.compare_digest(request.headers.get("Authorization", "").encode(errors="surrogateescape"), expected):
             raise web.HTTPUnauthorized()
         try:
             body = json.loads(await request.read())

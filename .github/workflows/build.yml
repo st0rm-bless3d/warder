@@ -57,7 +57,7 @@ jobs:
           HOOK_TOKEN="$(openssl rand -hex 32)"
           SOCKET_GROUP="$(stat -c %g /var/run/docker.sock)"
           export HOOK_TOKEN SOCKET_GROUP
-          awk '/^```yaml/ { printing=1; next } /^```/ { printing=0 } printing' README.md > config.yml
+          awk '/^```yaml/ && !seen++ { printing=1; next } /^```/ { printing=0 } printing' README.md > config.yml
           docker compose run --build --rm --no-deps repairs -c 'from tempfile import TemporaryFile; TemporaryFile(dir="/data").close()'
           docker compose up -d
           curl -fsS --retry-connrefused --retry 6 --retry-all-errors http://127.0.0.1:8282/health

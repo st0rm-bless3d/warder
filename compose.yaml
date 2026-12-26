@@ -1,5 +1,6 @@
 services:
   repairs:
+    image: ghcr.io/st0rm-bless3d/warder:latest
     build: .
     restart: unless-stopped
     read_only: true

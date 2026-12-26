@@ -1,88 +1,88 @@
 # Warder
 
-Warder checks a fault again before it restarts a container or calls a repair.
-A healthy reading closes the fault. The [local page](http://127.0.0.1:8282/) shows open faults and the last 12 attempts.
+Restarts what breaks in Docker, and writes to you only when that did not help.
 
-![Open faults and recent repairs for sample services](docs/page.png)
+![Open faults and latest repairs](docs/page.png)
 
-## Start in trial mode
+- Watches containers itself, or takes alerts from Alertmanager, Uptime Kuma and Gatus
+- Checks every fault again before it touches anything
+- Restarts a container or a Compose service, calls a URL or runs your script, in the order you give
+- Tries three times with growing waits, six repairs an hour at most
+- Leaves alone what you list, and does nothing while half of your containers are unhealthy
+- One message when it gives up, one when the fault is gone
+- Starts in trial mode and shows what it would do
 
-On Linux, use Docker Engine 27.2 or newer, Docker Compose and OpenSSL.
-Extract the source archive into an empty folder. Beside `compose.yaml`, save this example as `config.yml`.
-Replace `index-worker` with a container name from `docker ps -a` in both places. Adjust or omit the other rules.
+## Install
+
+Put `compose.yaml` and `proxy.cfg` from this repository into a folder, with this `config.yml`:
 
 ```yaml
 trial: true
 docker: http://proxy:2375
 never: [database, gateway, proxy, repairs]
-interval: 15
-waits: [30, 120, 600]
-hourly: 6
 faults:
-  IndexStopped:
+  WorkerStopped:
     check: {container: index-worker}
     steps:
       - restart: index-worker
-  StoreUnavailable:
-    match: {kuma: Store}
+```
+
+```sh
+echo "HOOK_TOKEN=$(openssl rand -hex 32)" > .env
+echo "SOCKET_GROUP=$(stat -c %g /var/run/docker.sock)" >> .env
+docker compose up -d
+```
+
+Open `http://127.0.0.1:8282`. When the plans look right, set `trial: false` and run
+`docker compose up -d --force-recreate repairs`.
+
+A container is broken when it has exited, keeps restarting or is unhealthy in two checks in a row.
+That includes one you stopped yourself: add it to `never` first.
+
+## Alerts from your monitoring
+
+Send them as JSON to `/hook` with the header `Authorization: Bearer <HOOK_TOKEN>`. An alert only
+starts a check. Warder repairs when the check fails too.
+
+```yaml
+faults:
+  StoreDown:
+    match: {kuma: Store}                 # name of the monitor
     check: {http: http://store:8000/ready}
     steps:
-      - compose: shop/api
+      - compose: shop/api                # project/service
       - compose: shop/frontend
   QueueStuck:
     match:
       alertmanager: {alertname: QueueStuck, job: jobs}
     check:
-      prometheus: http://metrics:9090
-      query: 'ALERTS{alertname="QueueStuck",job="jobs",alertstate="firing"}'
+      prometheus: http://prometheus:9090
+      query: ALERTS{alertname="QueueStuck",job="jobs",alertstate="firing"}
     steps:
       - post: http://jobs:8000/reload
 ```
 
-Run these commands in the same folder. Keep the generated token in your secret store and reuse it for subsequent starts.
-For local times, export `TZ` with a zone such as `Europe/Paris` first. The default is UTC.
+- **Uptime Kuma**: webhook, preset "application/json", the header under "Additional Headers".
+- **Alertmanager**: a webhook receiver with `http_config.authorization`.
+- **Gatus**: `match: {gatus: Store}` and a custom alert with the body
+  `{"endpoint":"[ENDPOINT_NAME]","status":"[ALERT_TRIGGERED_OR_RESOLVED]"}`.
 
-```sh
-export HOOK_TOKEN="$(openssl rand -hex 32)"
-export SOCKET_GROUP="$(stat -c %g /var/run/docker.sock)"
-docker compose up -d --build
-```
+## Settings
 
-Check [health](http://127.0.0.1:8282/health) and review the proposed steps on [the page](http://127.0.0.1:8282/). Trial mode records plans without running them or sending messages.
-To enable repairs, set `trial: false`. Apply config changes with `docker compose up -d --no-deps --force-recreate repairs` in the same shell. Run one instance per history volume.
+| Setting | Default | |
+|---|---|---|
+| `trial` | `true` | Show plans, change nothing |
+| `interval` | `30` | Seconds between checks |
+| `waits` | `[30, 120, 600]` | One try for each entry, and the seconds until the next |
+| `hourly` | `6` | Repairs in an hour, all faults together |
+| `never` | `[]` | Containers, Compose services, commands and hosts it must not touch |
+| `notify` | | Address that takes `{"message": "…"}`, such as a Home Assistant webhook or Gotify |
+| `commands` | `{}` | Your scripts: `refresh: [/usr/bin/python3, /jobs/refresh.py]`, used as `command: refresh` |
 
-## When repairs run
+## Good to know
 
-- Without `match`, the same container ID must fail two consecutive checks at least `interval` seconds apart. Exited, dead, restarting and unhealthy count as failures. A missing, paused or starting container breaks the sequence.
-- **A manual stop counts as a failure.** Warder will restart the watched worker in this example. Before maintenance, add its exact name to `never` and apply the change, or stop `repairs`.
-- Docker must answer before each step. Repairs pause when at least two containers are unhealthy or restarting and together account for at least half of all running and restarting containers.
-- Each `waits` entry allows one attempt and gives the seconds before retry or escalation. One ordered list uses one of the `hourly` slots shared by all faults over the past hour. SQLite reserves it before the first step.
-- The first failed step ends the attempt. An interrupted plan can run again from the beginning after its wait. Use steps that tolerate retries. A healthy check can close a fault even during a wait or after the final attempt.
-
-## Send alerts
-
-POST JSON to `/hook` with `Authorization: Bearer <secret>` using the same `HOOK_TOKEN`. Keep the body below 128 KiB.
-Compose publishes to loopback. Forward only `/hook` over HTTPS for remote senders. A 202 means the body was accepted for matching.
-A match triggers a fresh check. Repeated alerts share the open fault and its retry clock.
-
-- **Alertmanager** uses a webhook receiver with `http_config.authorization.credentials_file`. All configured labels must match one firing alert.
-- **Uptime Kuma** uses the default webhook JSON and Authorization in Additional Headers. Match the monitor name and heartbeat status 0.
-- **Gatus** uses a custom POST with Authorization, JSON content type and body `{"endpoint":"[ENDPOINT_NAME]","status":"[ALERT_TRIGGERED_OR_RESOLVED]"}`. Use `match: {gatus: Store}` for the Store endpoint.
-
-Make check and repair URLs reachable from `repairs`. HTTP GET treats 2xx as healthy and refusal or another status as faulty. A timeout or TLS error leaves the fault undecided.
-For Prometheus, use an instant vector of firing alerts with value 1. An empty vector clears the fault. Errors, warnings and unexpected values suspend the decision.
-
-## Repair steps and history
-
-- `restart` resolves an exact name to a full Docker ID. `compose` restarts every replica of `project/service` in container name order. `post` sends an empty POST. HTTP redirects are disabled.
-- For `command: refresh`, add `commands: {refresh: [/usr/bin/python3, /jobs/refresh.py]}` at the top level and mount the script read-only. Commands run inside the app without a shell and time out after 30 seconds.
-- `never` blocks the whole plan on an exact container, Compose service, command name or lowercase POST hostname. Check what your own commands and HTTP handlers can change.
-- Set `notify` to your webhook URL to receive a JSON `message` after the last failed attempt and on recovery. Delivery retries in order and may repeat a message.
-- Keep secrets out of fault and step names. The page and [metrics](http://127.0.0.1:8282/metrics) are read-only. If health returns 503, check the Docker connection and history storage.
-- Keep the [socket proxy](proxy.cfg) private. It can list container metadata and restart any container by ID. With user namespaces, use the socket group number seen inside the proxy.
-
-## Changes in 0.1.1
-
-The non-root worker can initialize a fresh history volume. Switching to live mode rechecks trial plans and updates their status.
-Polled faults need a second reading. Stopped jobs and a single failure no longer pause repairs. The page defaults to UTC.
-The health check allows for long intervals. Retry waits and hourly limits tolerate clock changes during a run. The worker retries after a failed history write.
+- Warder has no access to Docker's socket. The small proxy beside it lets two calls through: list
+  containers and restart one.
+- The first step that fails ends a try, and the next try starts at the first step again.
+- `/health` answers 503 when Docker or the history cannot be reached. `/metrics` is for Prometheus.
+- The page has no sign-in and listens on this machine only. Forward nothing but `/hook`.
