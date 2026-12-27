@@ -86,3 +86,7 @@ faults:
 - The first step that fails ends a try, and the next try starts at the first step again.
 - `/health` answers 503 when Docker or the history cannot be reached. `/metrics` is for Prometheus.
 - The page has no sign-in and listens on this machine only. Forward nothing but `/hook`.
+
+## License
+
+MIT
